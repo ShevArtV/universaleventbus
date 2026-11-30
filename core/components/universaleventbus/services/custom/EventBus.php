@@ -398,7 +398,7 @@ class EventBus
             'userData' => [],
             'pageData' => $this->getPageData(),
             'orderData' => $this->getOrderData(),
-            'cartData' => $this->getCartData(),
+            'cartData' => $this->getCartData($eventName),
             'productsData' => [],
             'pushed' => []
         ];
@@ -674,9 +674,15 @@ class EventBus
      * `count_diff` выходил нулём, а `count_change` пустым. Потребители видели
      * «ничего не изменилось» на полном удалении позиции.
      *
+     * Сводка корзины `status` на событиях самой корзины (msOnAddToCart / msOnChangeInCart /
+     * msOnRemoveFromCart) собирается только при ueb_cart_event_status = 1 (по умолчанию):
+     * cart->status() заново гоняет всех подписчиков msOnGetStatusCart. Потребители
+     * корзинных событий читают `products` и `item`, а не `status`.
+     *
+     * @param string $eventName имя обрабатываемого события
      * @return array
      */
-    public function getCartData(): array
+    public function getCartData(string $eventName = ''): array
     {
         if (!($this->miniShop2 instanceof \miniShop2)) {
             return [];
@@ -701,9 +707,11 @@ class EventBus
         $item['count_diff'] = abs($newCount - $oldCount);
 
         $_SESSION['ueb']['cart'] = $cart;
+        $isCartEvent = (bool) preg_match('/msOn(AddToCart|ChangeInCart|RemoveFromCart)$/', $eventName);
+        $needStatus = !$isCartEvent || (int) $this->modx->getOption('ueb_cart_event_status', null, 1) !== 0;
         return [
             'products' => $cart,
-            'status' => $this->miniShop2->cart->status(),
+            'status' => $needStatus ? $this->miniShop2->cart->status() : [],
             'item' => $item
         ];
     }
