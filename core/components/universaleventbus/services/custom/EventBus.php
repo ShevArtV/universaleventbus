@@ -650,7 +650,10 @@ class EventBus
                 $output['url'] = $this->modx->makeUrl($output['id'], $this->ctx, '', 'full');
             }
 
-            $this->modx->cacheManager->set($hash, $output, $this->cacheExpireTime, $this->cacheOptions);
+            // База не различает регистр и хвостовые пробелы адреса: кэш — только для точного.
+            if (!isset($where['uri']) || $where['uri'] === ($output['uri'] ?? null)) {
+                $this->modx->cacheManager->set($hash, $output, $this->cacheExpireTime, $this->cacheOptions);
+            }
             if ($this->debug && $this->sessionId === session_id()) {
                 $this->logging->write(__METHOD__ . ':' . __LINE__, 'resourceData: ', $output, false, 'debug', 'events');
             }
