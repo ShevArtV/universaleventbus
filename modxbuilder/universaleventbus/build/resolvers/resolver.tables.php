@@ -16,6 +16,8 @@ if (!preg_match('/^[a-zA-Z0-9_]+$/', $prefix)) {
 }
 
 $table = '`' . $prefix . 'ueb_events`';
+$counters = '`' . $prefix . 'ueb_counters`';
+$streams = '`' . $prefix . 'ueb_streams`';
 
 switch ($options[xPDOTransport::PACKAGE_ACTION]) {
     case xPDOTransport::ACTION_INSTALL:
@@ -36,10 +38,32 @@ switch ($options[xPDOTransport::PACKAGE_ACTION]) {
             $modx->log(modX::LOG_LEVEL_ERROR, '[UniversalEventBus] Could not create cursor event store');
             return false;
         }
+        // Counters and stream slots are short-lived: losing them on a restart is fine.
+        $created = $modx->exec("CREATE TABLE IF NOT EXISTS {$counters} (
+            `bucket` CHAR(64) NOT NULL,
+            `hits` INT UNSIGNED NOT NULL,
+            `expires_at` INT UNSIGNED NOT NULL,
+            PRIMARY KEY (`bucket`),
+            KEY `expires_at` (`expires_at`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4") !== false
+            && $modx->exec("CREATE TABLE IF NOT EXISTS {$streams} (
+            `slot` INT UNSIGNED NOT NULL,
+            `owner` CHAR(64) NOT NULL DEFAULT '',
+            `token` CHAR(32) NOT NULL DEFAULT '',
+            `expires_at` INT UNSIGNED NOT NULL DEFAULT 0,
+            PRIMARY KEY (`slot`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4") !== false;
+        if (!$created) {
+            $modx->log(modX::LOG_LEVEL_ERROR, '[UniversalEventBus] Could not create service tables');
+            return false;
+        }
+        // Undelivered events live for minutes; those of the previous version have another set of fields.
+        $modx->exec("DELETE FROM {$table}");
+        $modx->getCacheManager()->clean([xPDO::OPT_CACHE_KEY => 'eventbus']);
         break;
 
     case xPDOTransport::ACTION_UNINSTALL:
-        if ($modx->exec("DROP TABLE IF EXISTS {$table}") === false) {
+        if ($modx->exec("DROP TABLE IF EXISTS {$table}, {$counters}, {$streams}") === false) {
             $modx->log(modX::LOG_LEVEL_ERROR, '[UniversalEventBus] Could not drop cursor event store');
             return false;
         }

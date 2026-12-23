@@ -8,6 +8,7 @@
  */
 
 use UniversalEventBus\EventBus;
+use UniversalEventBus\Helpers\StreamSlots;
 
 $basePath = dirname(__FILE__, 5);
 define('MODX_API_MODE', true);
@@ -32,9 +33,11 @@ require_once $path;
 $eventBus = new EventBus($modx, ['onReading' => true]);
 $eventStore = $eventBus->eventstore;
 $branch = $eventBus->branch;
-$mode = isset($_GET['mode']) ? (string) $_GET['mode'] : 'stream';
+$mode = isset($_GET['mode']) && is_string($_GET['mode']) ? $_GET['mode'] : 'stream';
+$transport = $modx->getOption('ueb_transport', null, 'adaptive');
+header('X-Content-Type-Options: nosniff');
 
-if ($mode === 'legacy' || $modx->getOption('ueb_transport', null, 'adaptive') === 'legacy') {
+if ($transport === 'legacy') {
     header('Content-Type: text/event-stream; charset=utf-8');
     header('Cache-Control: no-cache');
     header('Connection: keep-alive');
@@ -55,7 +58,10 @@ if ($mode === 'legacy' || $modx->getOption('ueb_transport', null, 'adaptive') ==
         }
     }
     $_SESSION['ueb_messages'] = array_merge($sessionMessages, $messages);
-    foreach ($_SESSION['ueb_messages'] as $id => $message) {
+    $pending = $_SESSION['ueb_messages'];
+    // Browser reads slowly: the session must not stay locked meanwhile.
+    session_write_close();
+    foreach ($pending as $id => $message) {
         echo 'id: ' . $id . "\n";
         echo 'data: ' . $message . "\n\n";
     }
@@ -63,11 +69,10 @@ if ($mode === 'legacy' || $modx->getOption('ueb_transport', null, 'adaptive') ==
     exit;
 }
 
-// poll transport never holds a worker: a stale cached client that still asks
-// for a stream gets an empty answer.
-if ($mode === 'stream' && $modx->getOption('ueb_transport', null, 'adaptive') === 'poll') {
-    http_response_code(204);
-    exit;
+// A page opened before the transport was switched still asks for the legacy stream.
+$isLegacyClient = $mode === 'legacy';
+if ($isLegacyClient) {
+    $mode = 'stream';
 }
 
 // The stream must never block cart, checkout or another AJAX request that uses
@@ -133,8 +138,20 @@ if ($maxExecutionTime > 0) {
     $duration = max(5, min($duration, $maxExecutionTime - 2));
 }
 
+// A stream holds a PHP worker, so their number is limited. Without a free slot the
+// client gets what is already published and goes on with cursor polling.
+$slots = new StreamSlots($modx);
+$streamLimit = $transport === 'poll' || $isLegacyClient ? 0 : (int) $modx->getOption('ueb_stream_limit', null, 5);
+$hasSlot = $slots->acquire($branch, $streamLimit, $duration + 5);
+register_shutdown_function([$slots, 'release']);
+$pollFor = $transport === 'poll' || $streamLimit <= 0 ? 3600 : 60;
+if (!$hasSlot) {
+    $duration = 0;
+    $retry = max($retry, 5000);
+}
+
 ignore_user_abort(false);
-@set_time_limit($duration + 2);
+@set_time_limit($duration + 5);
 while (ob_get_level() > 0) {
     @ob_end_flush();
 }
@@ -148,22 +165,36 @@ $startedAt = microtime(true);
 $deadline = $startedAt + $duration;
 $lastHeartbeatAt = $startedAt;
 
-while (microtime(true) < $deadline && !connection_aborted()) {
-    $events = $eventStore->readAfter($branch, $cursor, $limit);
-    if (!empty($events)) {
-        foreach ($events as $event) {
-            $eventCursor = (int) $event['cursor'];
-            $data = json_encode($event['data'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-            if ($eventCursor <= $cursor || $data === false) {
-                continue;
-            }
-            echo 'id: ' . $eventCursor . "\n";
-            echo 'data: ' . $data . "\n\n";
-            $cursor = $eventCursor;
+$send = static function () use ($eventStore, $branch, $limit, &$cursor): bool {
+    $sent = false;
+    foreach ($eventStore->readAfter($branch, $cursor, $limit) as $event) {
+        $eventCursor = (int) $event['cursor'];
+        $data = json_encode($event['data'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if ($eventCursor <= $cursor || $data === false) {
+            continue;
         }
+        echo 'id: ' . $eventCursor . "\n";
+        echo 'data: ' . $data . "\n\n";
+        $cursor = $eventCursor;
+        $sent = true;
+    }
+    return $sent;
+};
+
+if (!$hasSlot) {
+    $send();
+}
+while ($hasSlot && microtime(true) < $deadline && !connection_aborted()) {
+    if ($send()) {
         $lastHeartbeatAt = microtime(true);
         flush();
         continue;
+    }
+
+    // A newer stream of the same visitor has taken the slot over.
+    $hasSlot = $slots->isHeld();
+    if (!$hasSlot) {
+        break;
     }
 
     $now = microtime(true);
@@ -175,7 +206,12 @@ while (microtime(true) < $deadline && !connection_aborted()) {
 
     usleep($readInterval * 1000);
 }
+$slots->release();
 
+if (!$hasSlot) {
+    echo "event: ueb-stream-limit\n";
+    echo 'data: {"cursor":' . $cursor . ',"retryAfter":' . $pollFor . "}\n\n";
+}
 echo "event: ueb-stream-end\n";
 echo 'data: {"cursor":' . $cursor . "}\n\n";
 flush();

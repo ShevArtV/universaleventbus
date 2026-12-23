@@ -116,7 +116,7 @@ class Logging
             return; // mxLogger не установлен — не логируем
         }
 
-        $context = is_array($data) ? $data : array('data' => $data);
+        $context = LogMasker::mask(is_array($data) ? $data : array('data' => $data));
         if ($method !== '') {
             $context['source'] = $method;
         }
@@ -134,7 +134,7 @@ class Logging
         if ($this->processUid !== null && $this->processUid !== '') {
             $options['process_uid'] = $this->processUid;
         }
-        $mxl->log($allTags, $level, (string) $msg, $context, $options);
+        $mxl->log($allTags, $level, LogMasker::text((string) $msg), $context, $options);
     }
 
     /**

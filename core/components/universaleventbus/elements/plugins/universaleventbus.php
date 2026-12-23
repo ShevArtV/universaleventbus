@@ -21,6 +21,9 @@ switch ($modx->event->name) {
         $EventBus->cleanCache();
         break;
     case 'msOnCreateOrder':
-        $_SESSION['ueb']['orderId'] = $scriptProperties['msOrder']->get('id');
+        $EventBus->rememberOrder((int) $scriptProperties['msOrder']->get('id'));
+        break;
+    case 'OnBeforeWebLogout':
+        $EventBus->forgetVisitor();
         break;
 }

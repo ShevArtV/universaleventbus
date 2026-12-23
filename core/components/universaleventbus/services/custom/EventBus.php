@@ -6,7 +6,14 @@ namespace UniversalEventBus;
 use UniversalEventBus\Helpers\Logging;
 use UniversalEventBus\Helpers\QueueManager;
 use UniversalEventBus\Helpers\EventStore;
+use UniversalEventBus\Helpers\Buyer;
+use UniversalEventBus\Helpers\FieldPolicy;
 use UniversalEventBus\Helpers\OrderAccess;
+use UniversalEventBus\Helpers\OrderReader;
+use UniversalEventBus\Helpers\PayloadEncoder;
+use UniversalEventBus\Helpers\Query;
+use UniversalEventBus\Helpers\RequestPolicy;
+use UniversalEventBus\Helpers\ResourceAccess;
 use Jaybizzle\CrawlerDetect\CrawlerDetect;
 
 /**
@@ -126,6 +133,18 @@ class EventBus
      */
     public string $sessionId = '';
 
+    private Query $query;
+
+    private FieldPolicy $fields;
+
+    private RequestPolicy $request;
+
+    private OrderAccess $orderAccess;
+
+    private ResourceAccess $resourceAccess;
+
+    private Buyer $buyer;
+
     /**
      * @param \modX $modx
      * @param array|null $properties
@@ -152,6 +171,12 @@ class EventBus
         $this->logging->setProcess('universaleventbus_' . substr(md5((string) $this->branch), 0, 12));
         $this->queuemanager = new QueueManager($this->modx);
         $this->eventstore = new EventStore($this->modx);
+        $this->query = new Query($this->modx);
+        $this->fields = new FieldPolicy((string) $this->modx->getOption('ueb_public_fields', null, ''));
+        $this->request = new RequestPolicy($this->modx);
+        $this->orderAccess = new OrderAccess($this->modx);
+        $this->resourceAccess = new ResourceAccess($this->modx, $this->query);
+        $this->buyer = new Buyer($this->modx, $this->query);
 
         // SSE/cursor endpoints need the branch hooks, but not crawler detection,
         // miniShop2 or msOptionsPrice initialization.
@@ -217,7 +242,7 @@ class EventBus
         $q = $this->modx->newQuery('modContextSetting');
         $q->select('value');
         $q->where(['key' => 'http_host', 'context_key' => 'web']);
-        $host = $this->execute($this->getSQL($q), 'fetch', [\PDO::FETCH_COLUMN]);
+        $host = $this->query->run($q, 'fetchColumn');
         if (!is_string($host) || $host === '') {
             $host = $_SERVER['HTTP_HOST'];
         }
@@ -228,7 +253,21 @@ class EventBus
             $host = $this->modx->getOption('http_host');
         }
 
-        setcookie($this->contextCookieName, $this->modx->context->key, $expirationTime, '/', $host);
+        setcookie($this->contextCookieName, $this->modx->context->key, [
+            'expires' => $expirationTime,
+            'path' => '/',
+            'domain' => $host,
+            'secure' => $this->isHttps(),
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+    }
+
+    private function isHttps(): bool
+    {
+        return (!empty($_SERVER['HTTPS']) && strtolower((string) $_SERVER['HTTPS']) !== 'off')
+            || strtolower((string) ($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '')) === 'https'
+            || $this->modx->getOption('server_protocol', null, 'http') === 'https';
     }
 
     /**
@@ -312,7 +351,10 @@ class EventBus
         // убираем его, чтобы остались только свежие конфиг (pageId, startCursor) и тег модуля.
         $this->removeCachedScripts((string) $indexJS);
 
-        $webConfig = json_encode($this->webConfig, JSON_UNESCAPED_UNICODE);
+        $webConfig = json_encode(
+            $this->webConfig,
+            JSON_UNESCAPED_UNICODE | JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT
+        );
         if ($indexJS) {
             $indexJS .= $scriptsVersion;
             $this->modx->regClientScript(
@@ -373,12 +415,12 @@ class EventBus
     {
         // Read before plugins below run: invokeEvent() rewrites modx->event.
         $isPageRender = ($this->modx->event->name ?? '') === 'OnLoadWebDocument';
-        $this->ctx = $_COOKIE[$this->contextCookieName] ?: $_REQUEST[$this->requestContextParam] ?: $this->modx->context->get('key');
-        if ($this->ctx && $this->ctx !== $this->modx->context->get('key') && $this->modx->getCount($this->ctx)) {
-            $this->modx->switchContext($this->ctx);
-        }
+        $this->ctx = $this->request->context(
+            [$_COOKIE[$this->contextCookieName] ?? '', $_REQUEST[$this->requestContextParam] ?? ''],
+            (string) $this->modx->context->get('key')
+        );
 
-        if ($this->miniShop2 && !$this->miniShop2->initialized[$this->ctx]) {
+        if ($this->miniShop2 && empty($this->miniShop2->initialized[$this->ctx])) {
             $this->miniShop2->initialize($this->ctx);
         }
 
@@ -415,7 +457,7 @@ class EventBus
         $this->output['userData'] = $this->getUserData($this->getUserId());
         $this->output['productsData'] = $this->getProductsData($eventName);
 
-        if (empty($this->output['productsData']) && $this->output['pageData']['class_key'] === 'msProduct') {
+        if (empty($this->output['productsData']) && ($this->output['pageData']['class_key'] ?? '') === 'msProduct') {
             $this->output['productsData'] = [];
         }
 
@@ -426,14 +468,19 @@ class EventBus
         ]);
 
         if ($this->dispatch) {
+            // Плагины выше получили событие целиком; в браузер уходят только публичные поля.
+            $event = $this->fields->publicEvent($this->output);
+            $secrets = [(string) ($this->output['orderData']['properties']['session_id'] ?? '')];
             $transport = $this->modx->getOption('ueb_transport', null, 'adaptive');
             if ($transport === 'legacy') {
-                $this->queuemanager->addToQueue($this->branch, $this->output, $this->options);
+                $encoded = PayloadEncoder::encode($this->modx, $event, array_merge($secrets, [$this->branch]));
+                $this->dispatch = $encoded !== null
+                    && $this->queuemanager->addToQueue($this->branch, $encoded, $this->options);
             } else {
                 $ttl = isset($this->options['ttl'])
                     ? (int) $this->options['ttl']
                     : (int) $this->modx->getOption('ueb_event_ttl', null, 300);
-                if ($this->eventstore->publish($this->branch, $this->output, $ttl) === null) {
+                if ($this->eventstore->publish($this->branch, $event, $ttl, $secrets) === null) {
                     $this->dispatch = false;
                 }
             }
@@ -442,18 +489,14 @@ class EventBus
     }
 
     /**
-     * @return int
+     * Чьи данные нужны событию: покупатель заказа, иначе вошедший пользователь.
      */
     private function getUserId(): int
     {
-        if(!empty($this->output['orderData'])) {
-            return $this->output['orderData']['user_id'] ?: 0;
+        if (!empty($this->output['orderData']['user_id'])) {
+            return (int) $this->output['orderData']['user_id'];
         }
-
-        if ($this->modx->user->isAuthenticated($this->ctx)) {
-            return $this->modx->user->id;
-        }
-        return $_SESSION['user_id'] ?? 0;
+        return $this->buyer->currentUserId($this->ctx);
     }
 
     /**
@@ -470,46 +513,23 @@ class EventBus
     }
 
     /**
+     * Профиль отдаётся его владельцу и менеджеру заказов. Заказ, привязанный к чужой
+     * учётной записи (гость указал её почту), даёт только контакты из самого заказа.
+     *
      * @param int $userId
      * @return array
      */
     public function getUserData(int $userId): array
     {
-        $userData = [
-            'ip' => $_SERVER['HTTP_CF_CONNECTING_IP'] ?? $_SERVER['REMOTE_ADDR'],
-            'userAgent' => $_SERVER['HTTP_USER_AGENT'],
-            'referrer' => $_SERVER['HTTP_REFERER'],
-            'id' => session_id(),
-        ];
-
-        $hash = md5($userId);
-        if ($userId) {
-            if ($this->useCache && $cached = $this->modx->cacheManager->get($hash, $this->cacheOptions)) {
-                $userData = array_merge($userData, $cached);
-                $this->modx->cacheManager->set($hash, $userData, $this->cacheExpireTime, $this->cacheOptions);
-            } else {
-                $q = $this->modx->newQuery('modUser');
-                $q->leftJoin('modUserProfile', 'Profile');
-                $q->select('modUser.username as username');
-                $q->select($this->modx->getSelectColumns('modUserProfile', 'Profile'));
-                $q->where([
-                    'modUser.id' => $userId,
-                ]);
-                $userData = array_merge($userData, $this->execute($this->getSQL($q)));
-            }
+        $userData = $this->buyer->request();
+        if ($userId > 0
+            && ($userId === $this->buyer->currentUserId($this->ctx) || $this->orderAccess->canManage())
+        ) {
+            $userData = array_merge($userData, $this->buyer->profile($userId, $this->fields));
         }
-
-        if(!empty($this->output['orderData'])){
-            $address = [];
-            foreach ($this->output['orderData'] as $key => $value) {
-                if(strpos($key, 'address_') === false){
-                    continue;
-                }
-                $key = str_replace('address_', '', $key);
-                $address[$key] = $value;
-            }
-            $userData = array_merge($userData, $address);
-        }
+        $userData = array_merge($userData, array_filter(
+            $this->buyer->contacts($this->output['orderData'] ?? [])
+        ));
 
         return $this->filterArray($userData);
     }
@@ -525,14 +545,17 @@ class EventBus
         }
 
         $resourceData = $this->getResourceData($where);
+        // Страница, открытая самим MODX, уже прошла его проверку доступа.
+        $isRendered = $this->modx->resource && ($resourceData['id'] ?? 0) == $this->modx->resource->id
+            && !isset($this->properties['rid']) && !isset($this->properties['uri']);
+        if (!$isRendered && !$this->resourceAccess->isVisible((int) ($resourceData['id'] ?? 0))) {
+            $resourceData = [];
+        }
 
         $this->dispatch = isset($resourceData['id']);
-        if ($this->msop && $resourceData['class_key'] === 'msProduct') {
-            $resourceData['modification'] = (int)$_REQUEST['mid'];
-            $resourceData['options'] = [];
-            if ($_REQUEST['options']) {
-                $resourceData['options'] = is_array($_REQUEST['options']) ? $_REQUEST['options'] : json_decode($_REQUEST['options'], true);
-            }
+        if ($this->msop && ($resourceData['class_key'] ?? '') === 'msProduct') {
+            $resourceData['modification'] = (int) ($_REQUEST['mid'] ?? 0);
+            $resourceData['options'] = $this->getRequestOptions();
             $resourceData['variant'] = $this->getProductVariant($resourceData);
             $resourceData['price'] = $this->getShowPrice($resourceData);
         }
@@ -546,20 +569,29 @@ class EventBus
         return $this->filterArray($this->pageData);
     }
 
+    private function getRequestOptions(): array
+    {
+        $options = $_REQUEST['options'] ?? [];
+        if (is_string($options)) {
+            $options = json_decode($options, true);
+        }
+        return is_array($options) ? $options : [];
+    }
+
     /**
      * @return array
      */
     private function getConditionsForGetResourceData(): array
     {
-        $extension = explode('?', $_SERVER['REQUEST_URI'])[0];
+        $extension = explode('?', $_SERVER['REQUEST_URI'] ?? '')[0];
         $extension = pathinfo($extension, PATHINFO_EXTENSION);
 
         if (isset($this->properties['rid'])) {
             return [
-                'id' => $this->properties['rid']
+                'id' => (int) $this->properties['rid']
             ];
         } elseif (isset($this->properties['uri'])) {
-            $uri = ltrim($this->properties['uri'], '/');
+            $uri = ltrim((string) $this->properties['uri'], '/');
             return [
                 'uri' => $uri,
                 'context_key' => $this->ctx
@@ -569,9 +601,7 @@ class EventBus
                 'id' => $this->modx->resource->id
             ];
         } elseif ($extension === 'php') {
-            $uri = parse_url($_SERVER['HTTP_REFERER']);
-            $uri = $uri['path'];
-            $uri = ltrim($uri, '/');
+            $uri = ltrim((string) parse_url($_SERVER['HTTP_REFERER'] ?? '', PHP_URL_PATH), '/');
             if (!$uri) {
                 return [
                     'id' => $this->modx->getContext($this->ctx)->getOption('site_start')
@@ -594,23 +624,24 @@ class EventBus
 
     public function getResourceData(array $where, ?string $fetchMethod = 'fetch'): array
     {
-        $hash = md5(json_encode($where));
+        $columns = array_merge(FieldPolicy::RESOURCE_FIELDS, FieldPolicy::PRODUCT_FIELDS, $this->fields->extra('pageData'));
+        $hash = md5(json_encode([$where, $fetchMethod, $this->ctx, $columns]));
         if ($this->useCache && $output = $this->modx->cacheManager->get($hash, $this->cacheOptions)) {
             return $output;
         }
 
         $q = $this->modx->newQuery('modResource');
-        $q->select($this->modx->getSelectColumns('modResource', 'modResource'));
+        $this->query->select($q, 'modResource', 'modResource', $columns);
         $q->leftJoin('modResource', 'Category', 'modResource.parent = Category.id');
         $q->select('Category.pagetitle as category');
         if ($this->miniShop2 instanceof \miniShop2) {
             $q->leftJoin('msProductData', 'Data', 'modResource.id = Data.id');
-            $q->select($this->modx->getSelectColumns('msProductData', 'Data', '', ['id'], true));
+            $this->query->select($q, 'msProductData', 'Data', array_diff($columns, ['id']));
             $q->leftJoin('msVendor', 'Vendor', 'Data.vendor = Vendor.id');
-            $q->select($this->modx->getSelectColumns('msVendor', 'Vendor', 'vendor_'));
+            $this->query->select($q, 'msVendor', 'Vendor', FieldPolicy::VENDOR_FIELDS, 'vendor_');
         }
         $q->where($where);
-        if ($output = $this->execute($this->getSQL($q), $fetchMethod)) {
+        if ($output = $this->execute($q, $fetchMethod)) {
             if ($fetchMethod === 'fetchAll') {
                 foreach ($output as $k => $v) {
                     $output[$k]['url'] = $this->modx->makeUrl($v['id'], $this->ctx, '', 'full');
@@ -641,25 +672,10 @@ class EventBus
             return $this->miniShop2->order->get() ?: [];
         }
 
-        $q = $this->modx->newQuery('msOrder');
-        $q->leftJoin('msOrderAddress', 'Address');
-        $q->leftJoin('msDelivery', 'Delivery', 'Delivery.id = msOrder.delivery');
-        $q->leftJoin('msPayment', 'Payment', 'Payment.id = msOrder.payment');
-        $q->select($this->modx->getSelectColumns('msOrder', 'msOrder'));
-        $q->select($this->modx->getSelectColumns('msOrderAddress', 'Address', 'address_'));
-        $q->select($this->modx->getSelectColumns('msDelivery', 'Delivery', 'delivery_'));
-        $q->select($this->modx->getSelectColumns('msPayment', 'Payment', 'payment_'));
-        $q->where(['msOrder.id' => $orderId]);
-        $orderData = $this->execute($this->getSQL($q));
+        $orderData = (new OrderReader($this->modx, $this->query))->order($orderId, $this->fields);
         if ($this->debug && $this->sessionId === session_id()) {
             $this->logging->write(__METHOD__ . ':' . __LINE__, 'orderData: ', $orderData, false, 'debug', ['events', 'order']);
         }
-        foreach ($orderData as $k => $v) {
-            if(strpos($k, 'properties') !== false && !is_array($v)) {
-                $orderData[$k] = json_decode($v, true);
-            }
-        }
-
         $orderData = $this->translitArray($orderData);
         return $this->filterArray($orderData);
     }
@@ -724,18 +740,18 @@ class EventBus
         // Id из запроса (и сессионный msorder, который туда пишут проекты) — только свой заказ;
         // orderId ставит плагин пакета при оформлении в сессии покупателя.
         $orderId = (int)($_REQUEST['msorder'] ?? 0) ?: (int)($_SESSION['ueb']['msorder'] ?? 0);
-        if ($orderId && !(new OrderAccess($this->modx))->isOwned($orderId)) {
+        if ($orderId && !$this->orderAccess->isOwned($orderId)) {
             $orderId = 0;
         }
-        $orderId = $orderId ?: (int)($_SESSION['ueb']['orderId'] ?? 0);
-        $msOrder = $this->properties['msOrder'] ?: $this->properties['order'];
+        $orderId = $orderId ?: $this->orderAccess->remembered();
+        $msOrder = $this->properties['msOrder'] ?? $this->properties['order'] ?? null;
 
         if ($msOrder instanceof \msOrder) {
             $orderId = $msOrder->get('id');
         }
         if ($msOrder instanceof \msOrderHandler) {
             $orderData = $msOrder->get();
-            $orderId = $orderData['id'];
+            $orderId = (int) ($orderData['id'] ?? 0);
         }
         return $orderId ?: 0;
     }
@@ -751,18 +767,13 @@ class EventBus
         }
         $output = [];
 
-        if ($_REQUEST['ids']) {
-            $ids = explode(',', $_REQUEST['ids']);
-
-            foreach ($ids as $id) {
-                $options = [];
-                if ($_REQUEST['options']) {
-                    $options = is_array($_REQUEST['options']) ? $_REQUEST['options'] : json_decode($_REQUEST['options'], true);
-                }
+        if (!empty($_REQUEST['ids'])) {
+            $options = $this->getRequestOptions();
+            foreach ($this->resourceAccess->visible($this->request->ids($_REQUEST['ids'])) as $id) {
                 $output[] = $this->getProductData([
                     'product_id' => $id,
-                    'options' => $options[$id] ?? [],
-                    'mid' => $_REQUEST[$id]['mid'] ?: 0
+                    'options' => is_array($options[$id] ?? null) ? $options[$id] : [],
+                    'mid' => is_array($_REQUEST[$id] ?? null) ? (int) ($_REQUEST[$id]['mid'] ?? 0) : 0
                 ]);
             }
             return $output;
@@ -773,7 +784,7 @@ class EventBus
             if (strpos($eventName, 'Cart') === false) {
                 return [];
             }
-            if($this->properties['key']){
+            if (!empty($this->properties['key'])) {
                 $output[] = $this->getProductData($this->output['cartData']['item']);
             }else{
                 $cart = $this->miniShop2->cart->get();
@@ -783,13 +794,7 @@ class EventBus
             }
 
         } else {
-            $q = $this->modx->newQuery('msOrderProduct');
-            $q->select($this->modx->getSelectColumns('msOrderProduct', 'msOrderProduct'));
-            $q->where(['msOrderProduct.order_id' => $orderId]);
-            $products = $this->execute($this->getSQL($q), 'fetchAll');
-            foreach ($products as $product) {
-                unset($product['id']);
-                $product['options'] = json_decode($product['options'], true);
+            foreach ((new OrderReader($this->modx, $this->query))->products($orderId) as $product) {
                 $output[] = $this->getProductData($product);
             }
         }
@@ -804,8 +809,13 @@ class EventBus
     public function getProductData(array $product): array
     {
         $hasOwnPrice = isset($product['price']);
-        $data = $this->getResourceData(['id' => ($product['product_id'] ?: $product['id'])]);
-        $product = array_merge($data, $product);
+        $productId = (int) ($product['product_id'] ?? 0) ?: (int) ($product['id'] ?? 0);
+        // Со своей ценой приходит строка корзины или заказа покупателя; остальное — запрос
+        // к каталогу, в нём только то, что посетителю и так видно на сайте.
+        if (!$hasOwnPrice && !$this->resourceAccess->isVisible($productId)) {
+            return [];
+        }
+        $product = array_merge($this->getResourceData(['id' => $productId]), $product);
 
         if ($this->msop && empty($product['variant'])) {
             $product['variant'] = $this->getProductVariant($product);
@@ -815,27 +825,27 @@ class EventBus
         // модификацию и скидки, пересчитывать её нельзя. Ветки, собранные из ресурса
         // (листинг по $_REQUEST['ids'], вызовы getProductData() снаружи), цены не
         // приносят вовсе и получают из msProductData цену товара, а не цену показа.
-        if ($this->msop && !$hasOwnPrice && $product['class_key'] === 'msProduct') {
+        if ($this->msop && !$hasOwnPrice && ($product['class_key'] ?? '') === 'msProduct') {
             $product['price'] = $this->getShowPrice($product);
         }
 
-        $product['cost'] = $product['price'] * $product['count'];
+        $product['cost'] = (float) ($product['price'] ?? 0) * (float) ($product['count'] ?? 0);
 
         $this->product = [
-            'id' => $product['id'],
-            'name' => $product['pagetitle'],
-            'price' => $product['price'],
-            'quantity' => $product['count'],
-            'weight' => $product['weight'],
+            'id' => $product['id'] ?? null,
+            'name' => $product['pagetitle'] ?? null,
+            'price' => $product['price'] ?? null,
+            'quantity' => $product['count'] ?? null,
+            'weight' => $product['weight'] ?? null,
             'cost' => $product['cost'],
-            'url' => $product['url'],
-            'brand' => $product['vendor_name'],
-            'category' => $product['category'],
-            'options' => $product['options'],
-            'variant' => $product['variant'],
-            'position' => $product['menuindex'],
-            'list' => $product['category'],
-            'count_diff' => $product['count_diff'],
+            'url' => $product['url'] ?? null,
+            'brand' => $product['vendor_name'] ?? null,
+            'category' => $product['category'] ?? null,
+            'options' => $product['options'] ?? null,
+            'variant' => $product['variant'] ?? null,
+            'position' => $product['menuindex'] ?? null,
+            'list' => $product['category'] ?? null,
+            'count_diff' => $product['count_diff'] ?? null,
         ];
 
         $this->modx->invokeEvent('OnUebGetProductData', [
@@ -894,8 +904,8 @@ class EventBus
      */
     public function getShowPrice(array $product): float
     {
-        $price = (float)$product['price'];
-        $productId = (int)($product['product_id'] ?: $product['id']);
+        $price = (float) ($product['price'] ?? 0);
+        $productId = (int) ($product['product_id'] ?? 0) ?: (int) ($product['id'] ?? 0);
         if (!$this->msop || !$productId) {
             return $price;
         }
@@ -966,7 +976,7 @@ class EventBus
             'rid' => $productId,
             'active' => 1
         ]);
-        return $this->execute($this->getSQL($q), 'fetchAll') ?: [];
+        return $this->execute($q, 'fetchAll') ?: [];
     }
 
     /**
@@ -982,7 +992,7 @@ class EventBus
         $q = $this->modx->newQuery('msopModification');
         $q->select($this->modx->getSelectColumns('msopModification', 'msopModification'));
         $q->where(['id' => $id]);
-        if ($output = $this->execute($this->getSQL($q))) {
+        if ($output = $this->execute($q)) {
             $this->modx->cacheManager->set($hash, $output, $this->cacheExpireTime, $this->cacheOptions);
             return $output;
         }
@@ -999,7 +1009,7 @@ class EventBus
         if (!$this->msop) {
             return [];
         }
-        $productId = $data['product_id'] ?: $data['id'];
+        $productId = (int) ($data['product_id'] ?? 0) ?: (int) ($data['id'] ?? 0);
         $hash = md5(strtolower($productId . serialize($data['options'])));
         if ($this->useCache && $output = $this->modx->cacheManager->get($hash, $this->cacheOptions)) {
             return $output;
@@ -1034,22 +1044,14 @@ class EventBus
     }
 
     /**
-     * @param string $sql
+     * @param \xPDOQuery|string $query запрос xPDO (выполняется с привязкой параметров) или готовый SQL
      * @param string|null $method
      * @param array $fetchType
      * @return array|string
      */
-    public function execute(string $sql, ?string $method = 'fetch', array $fetchType = [\PDO::FETCH_ASSOC])
+    public function execute($query, ?string $method = 'fetch', array $fetchType = [\PDO::FETCH_ASSOC])
     {
-        $tstart = microtime(true);
-        $sql = preg_replace('/^SELECT/', 'SELECT SQL_CALC_FOUND_ROWS', $sql);
-        $stmt = $this->modx->prepare($sql);
-        if ($stmt->execute()) {
-            $this->modx->queryTime += microtime(true) - $tstart;
-            $this->modx->executedQueries++;
-            return $stmt->$method(implode('|', $fetchType)) ?: [];
-        }
-        return [];
+        return $this->query->run($query, (string) $method, (int) reset($fetchType));
     }
 
     /**
@@ -1069,7 +1071,7 @@ class EventBus
             $this->replacements = [];
         }
         if ($this->debug && $this->sessionId === session_id()) {
-            $this->logging->write(__METHOD__ . ':' . __LINE__, 'SQL: '. $sql, [], false, 'debug', 'events');
+            $this->logging->write(__METHOD__ . ':' . __LINE__, 'SQL: ' . $q->query['command'] . ' ' . $q->getClass(), [], false, 'debug', 'events');
         }
         return $sql;
     }
@@ -1108,6 +1110,19 @@ class EventBus
         }
 
         return $array;
+    }
+
+    /** Оформленный заказ: его события покупатель получит на странице благодарности. */
+    public function rememberOrder(int $orderId): void
+    {
+        $this->orderAccess->remember($orderId);
+    }
+
+    /** Выход из учётной записи: заказ и непрочитанные события следующему посетителю не достаются. */
+    public function forgetVisitor(): void
+    {
+        $this->orderAccess->forget();
+        $this->eventstore->clearBranch($this->branch);
     }
 
     /**

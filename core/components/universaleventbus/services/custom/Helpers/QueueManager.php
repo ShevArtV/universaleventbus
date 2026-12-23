@@ -74,7 +74,7 @@ class QueueManager
             return [];
         }
 
-        $branch = '/' . $branch . '/';
+        $branch = $this->topic((string) $branch);
         $this->QM->subscribe($branch);
         $messages = $this->QM->read([
             'poll_limit' => 1,
@@ -103,7 +103,7 @@ class QueueManager
             return false;
         }
 
-        $branch = '/' . $branch . '/';
+        $branch = $this->topic((string) $branch);
         if (is_array($data)) {
             $data = json_encode($data, JSON_UNESCAPED_UNICODE);
         }
@@ -113,5 +113,13 @@ class QueueManager
         $this->QM->unsubscribe($branch);
 
         return true;
+    }
+
+    /**
+     * Имя очереди посетителя — отпечаток ветки: чужую очередь сайта по её имени не прочитать.
+     */
+    private function topic(string $branch): string
+    {
+        return '/ueb-' . hash('sha256', $branch) . '/';
     }
 }

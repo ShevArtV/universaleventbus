@@ -29,28 +29,25 @@ class EventStore
             $modx->getOption('ueb_log_level', null, 'error')
         );
 
-        $prefix = (string) $modx->getOption('table_prefix', null, 'modx_');
-        if (!preg_match('/^[a-zA-Z0-9_]+$/', $prefix)) {
-            throw new \RuntimeException('Invalid MODX table prefix');
-        }
-        $this->table = '`' . $prefix . 'ueb_events`';
+        $this->table = Table::name($modx, 'ueb_events');
     }
 
     /**
+     * @param string[] $secrets идентификаторы сеансов, которых в событии быть не должно
      * @return int|null Inserted cursor or null when the event was not stored.
      */
-    public function publish(string $branch, array $payload, int $ttl): ?int
+    public function publish(string $branch, array $payload, int $ttl, array $secrets = []): ?int
     {
         if ($branch === '' || empty($payload)) {
             $this->logging->write(__METHOD__, 'Branch or payload is empty', [], false, 'warning', 'queue');
             return null;
         }
 
-        $encoded = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-        if ($encoded === false) {
+        $encoded = PayloadEncoder::encode($this->modx, $payload, array_merge($secrets, [$branch]));
+        if ($encoded === null) {
             $this->logging->write(
                 __METHOD__,
-                'Could not encode event payload',
+                'Could not encode event payload or it is over ueb_event_max_bytes',
                 ['json_error' => json_last_error_msg()],
                 false,
                 'error',
@@ -58,6 +55,8 @@ class EventStore
             );
             return null;
         }
+
+        $this->cleanupExpired(100);
 
         $now = time();
         $ttl = max(1, $ttl);
@@ -197,6 +196,13 @@ class EventStore
         }
 
         return $stmt->rowCount();
+    }
+
+    /** Забывает события посетителя (выход из учётной записи). */
+    public function clearBranch(string $branch): void
+    {
+        $stmt = $branch === '' ? false : $this->modx->prepare("DELETE FROM {$this->table} WHERE `branch_hash` = ?");
+        $stmt && $stmt->execute([$this->hashBranch($branch)]);
     }
 
     private function hashBranch(string $branch): string

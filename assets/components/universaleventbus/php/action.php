@@ -7,6 +7,7 @@
  */
 
 use UniversalEventBus\EventBus;
+use UniversalEventBus\Helpers\RequestPolicy;
 
 $basePath = dirname(__FILE__, 5);
 define('MODX_API_MODE', true);
@@ -16,29 +17,33 @@ $modx->setLogLevel(\modX::LOG_LEVEL_ERROR);
 
 $autoloadPath = $modx->getOption('ueb_autoload_path', null, '/core/components/universaleventbus/services/vendor/autoload.php');
 
+header('Content-Type: application/json; charset=utf-8');
+header('X-Content-Type-Options: nosniff');
+header('Cache-Control: no-store');
+
+$respond = static function (bool $success, string $message, int $status = 200) {
+    http_response_code($status);
+    die(json_encode(['success' => $success, 'message' => $message, 'data' => []]));
+};
+
 $path = $basePath . $autoloadPath;
 if (!file_exists($path)) {
-    $response = [
-        'success' => false,
-        'message' => "File `$autoloadPath` not found",
-        'data' => []
-    ];
-    die(json_encode($response));
+    $respond(false, 'UniversalEventBus autoload not found');
 }
 if (empty($_POST['eventName'])) {
-    $response = [
-        'success' => false,
-        'message' => "No event name",
-        'data' => []
-    ];
-    die(json_encode($response));
+    $respond(false, 'No event name');
 }
 require_once $path;
-$EventBus = new EventBus($modx, $_POST);
+
+$policy = new RequestPolicy($modx);
+$status = $policy->reject($_POST, (int) ($_SERVER['CONTENT_LENGTH'] ?? 0));
+if ($status !== 0) {
+    if ($status === 429) {
+        header('Retry-After: 60');
+    }
+    $respond(false, 'Event rejected', $status);
+}
+
+$EventBus = new EventBus($modx, $policy->properties($_POST));
 $pushed = $EventBus->handleEvent($_POST['eventName']);
-$response = [
-    'success' => $pushed,
-    'message' => $pushed ? "Event add" : "Event rejected",
-    'data' => $_POST
-];
-die(json_encode($response));
+$respond($pushed, $pushed ? 'Event add' : 'Event rejected');
