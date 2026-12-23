@@ -1,0 +1,16 @@
+schema: spec-driven
+
+context: |
+  Language: ru
+  All artifacts must be written in ru.
+  Keep OpenSpec structural headings and SHALL/MUST keywords in English.
+  Проект: MODX-пакет UniversalEventBus — события сервер → браузер (SSE и короткие запросы) и браузер → сервер.
+  Стек: PHP 7.4+, MODX Revolution 2.8, miniShop2; потребители — плагины на OnUebHandleEvent (EcommSender и свои).
+  Сборка transport-пакета — modxbuilder/universaleventbus/build.
+  Репозиторий публичный: формулировки нейтральные.
+
+rules:
+  specs:
+    - Каждый сценарий проверяем тестом или воспроизводимой командой; WHEN — конкретное состояние и действие, THEN — наблюдаемый результат
+  tasks:
+    - Последние пункты — запись в changelog, подъём версии, релиз
