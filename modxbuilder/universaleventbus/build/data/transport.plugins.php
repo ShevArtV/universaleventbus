@@ -2,43 +2,43 @@
 /**
  * @var modxBuilder $this
  * @var string $categoryName
- * @var string $namespace
- * @var array $categoryAttr
+ *
+ * Плагин пакета. Список событий статический и обязан совпадать со switch в
+ * elements/plugins/universaleventbus.php.
  */
 
-$plugins = array();
+$events = array(
+    'OnLoadWebDocument' => 9999999,
+    'OnCacheUpdate' => 0,
+    'OnBeforeWebLogout' => 0,
+    'msOnCreateOrder' => 0,
+);
 
-/** @var modCategory $mainCategory */
-$mainCategory = $this->modx->getObject('modCategory',array(
-    'category' => $categoryName
-));
-
-if(!$mainCategory) return $plugins;
-
-/** @var modPlugin[] $realPlugins */
-$realPlugins = $mainCategory->getMany('Plugins');
-
-if(!$realPlugins) return $plugins;
-
-foreach($realPlugins as $realPlugin){
-    /** @var modPluginEvent[] $pluginEvents */
-    if($pluginEvents = $realPlugin->getMany('PluginEvents')){
-        foreach($pluginEvents as &$pluginEvent){
-            $pluginEvent->set('pluginid', 0);
-        }
-    }
-
-    /** @var modPlugin $plugin */
-    $plugin = $this->modx->newObject('modPlugin');
-    $pluginData = $realPlugin->toArray();
-    $pluginData['id'] = 0;
-    //TODO remove comment if you want make your plugin static
-    $pluginData['static'] = 1;
-    $plugin->fromArray($pluginData);
-    $plugin->addMany($pluginEvents);
-    $plugins[] = $plugin;
+$pluginEvents = array();
+foreach ($events as $eventName => $priority) {
+    /** @var modPluginEvent $pluginEvent */
+    $pluginEvent = $this->modx->newObject('modPluginEvent');
+    $pluginEvent->fromArray(array(
+        'event' => $eventName,
+        'priority' => $priority,
+        'propertyset' => 0,
+    ), '', true, true);
+    $pluginEvents[] = $pluginEvent;
 }
 
-unset($realPlugins,$pluginData);
+$file = 'core/components/universaleventbus/elements/plugins/universaleventbus.php';
+/** @var modPlugin $plugin */
+$plugin = $this->modx->newObject('modPlugin');
+$plugin->fromArray(array(
+    'name' => $categoryName,
+    'description' => '',
+    'plugincode' => trim(str_replace('<?php', '', file_get_contents($this->modx->getOption('base_path') . $file))),
+    'static' => 1,
+    'static_file' => $file,
+    'source' => 1,
+), '', true, true);
+$plugin->addMany($pluginEvents);
 
-return $plugins;
+unset($events, $eventName, $priority, $pluginEvents, $pluginEvent, $file);
+
+return array($plugin);
