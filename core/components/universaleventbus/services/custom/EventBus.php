@@ -1085,7 +1085,9 @@ class EventBus
         if (empty($array)) {
             return [];
         }
-        return array_diff($array, [null, false, '', 0]);
+        return array_filter($array, static function ($value): bool {
+            return !is_scalar($value) && $value !== null || !in_array((string) $value, ['', '0'], true);
+        });
     }
 
     /**
