@@ -22,6 +22,12 @@ $streams = '`' . $prefix . 'ueb_streams`';
 switch ($options[xPDOTransport::PACKAGE_ACTION]) {
     case xPDOTransport::ACTION_INSTALL:
     case xPDOTransport::ACTION_UPGRADE:
+        // The counters table appeared in 1.5.0 together with the current event format.
+        $found = $modx->query('SHOW TABLES LIKE ' . $modx->quote($prefix . 'ueb_counters'));
+        $sameFormat = $found && $found->fetchColumn() !== false;
+        if ($found) {
+            $found->closeCursor();
+        }
         $sql = "CREATE TABLE IF NOT EXISTS {$table} (
             `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
             `branch_hash` CHAR(64) NOT NULL,
@@ -57,8 +63,10 @@ switch ($options[xPDOTransport::PACKAGE_ACTION]) {
             $modx->log(modX::LOG_LEVEL_ERROR, '[UniversalEventBus] Could not create service tables');
             return false;
         }
-        // Undelivered events live for minutes; those of the previous version have another set of fields.
-        $modx->exec("DELETE FROM {$table}");
+        // Undelivered events of versions before 1.5.0 have another set of fields; newer ones are kept.
+        if (!$sameFormat) {
+            $modx->exec("DELETE FROM {$table}");
+        }
         $modx->getCacheManager()->clean([xPDO::OPT_CACHE_KEY => 'eventbus']);
         break;
 
