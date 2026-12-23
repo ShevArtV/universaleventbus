@@ -8,6 +8,8 @@ export default class AdaptiveTransport {
       cursorPollFactor: 2,
       cursorPollJitter: 0.2,
       streamReconnectDelay: 500,
+      streamMaxFailures: 3,
+      streamFallbackTime: 60000,
       cursorStorageKey: 'ueb_cursor_v2',
     }, config);
 
@@ -34,6 +36,9 @@ export default class AdaptiveTransport {
     this.cursor = this.readCursor();
     // poll-only: no SSE at all, delivery only by cursor polling.
     this.pollOnly = this.config.transport === 'poll';
+    // Set while the stream is unavailable: cursor polling delivers events meanwhile.
+    this.fallbackTimer = null;
+    this.streamFailures = 0;
     this.polling = false;
     // lazy start: no stream and no polling loop until the first user action;
     // before it the page gets one cursor read (pollOnce) with its render events.
@@ -169,6 +174,9 @@ export default class AdaptiveTransport {
 
     const source = new this.EventSourceClass(this.buildUrl('stream'));
     this.eventSource = source;
+    source.onopen = () => {
+      this.streamFailures = 0;
+    };
     source.onmessage = (event) => {
       const cursor = this.toPositiveInt(event.lastEventId, this.cursor);
       let data;
@@ -183,10 +191,28 @@ export default class AdaptiveTransport {
     source.onerror = () => {
       if (source !== this.eventSource) return;
       this.closeStream();
+      this.streamFailures += 1;
+      if (this.streamFailures >= this.toPositiveInt(this.config.streamMaxFailures, 3)) {
+        this.fallbackToPoll(this.toPositiveInt(this.config.streamFallbackTime, 60000));
+        return;
+      }
       if (this.isLeader && this.isVisible && this.state === 'active_sse') {
         this.scheduleReconnect();
       }
     };
+    // The server has no free slot for a stream: poll for the time it names.
+    source.addEventListener('ueb-stream-limit', (event) => {
+      if (source !== this.eventSource) return;
+      let seconds = 60;
+      try {
+        const data = JSON.parse(event.data);
+        this.setCursor(data.cursor);
+        seconds = this.toPositiveInt(data.retryAfter, seconds);
+      } catch {
+        // Defaults are enough: polling continues from the current cursor.
+      }
+      this.fallbackToPoll(seconds * 1000);
+    });
     source.addEventListener('ueb-stream-end', (event) => {
       try {
         const data = JSON.parse(event.data);
@@ -195,6 +221,21 @@ export default class AdaptiveTransport {
         // The next request can safely replay unacknowledged events.
       }
     });
+  }
+
+  // Poll-only mode for a while, then the stream is tried again.
+  fallbackToPoll(time) {
+    this.closeStream();
+    this.clearReconnectTimer();
+    this.streamFailures = 0;
+    this.pollOnly = true;
+    if (this.fallbackTimer !== null) this.clearTimer(this.fallbackTimer);
+    this.fallbackTimer = this.setTimer(() => {
+      this.fallbackTimer = null;
+      this.pollOnly = this.config.transport === 'poll';
+      if (!this.pollOnly && this.state === 'active_poll') this.enterActive();
+    }, this.withJitter(time));
+    if (this.state === 'active_sse') this.enterActivePoll();
   }
 
   closeStream() {

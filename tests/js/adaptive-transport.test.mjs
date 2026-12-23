@@ -459,3 +459,58 @@ test('lazy: readOnce does nothing for a follower and after arming', async () => 
   await transport.readOnce();
   assert.equal(fetchCalls.length, before);
 });
+
+test('stream limit: the page polls from the given cursor and returns to SSE later', async () => {
+  const {transport, timers, fetchCalls} = createTransport();
+  const opened = FakeEventSource.instances.length;
+  transport.setLeader(true);
+  const source = FakeEventSource.instances.at(-1);
+  source.listeners.get('ueb-stream-limit')({data: '{"cursor":7,"retryAfter":60}'});
+
+  assert.equal(source.closed, true);
+  assert.equal(transport.state, 'active_poll');
+  assert.equal(transport.cursor, 7);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.match(fetchCalls[0], /mode=poll&cursor=7/);
+
+  transport.notifyActivity();
+  assert.equal(FakeEventSource.instances.length, opened + 1);
+
+  timers.runDelay(60000);
+  assert.equal(transport.state, 'active_sse');
+  assert.equal(FakeEventSource.instances.length, opened + 2);
+});
+
+test('stream limit while the page goes hidden: SSE opens again after the pause', () => {
+  const {transport, timers} = createTransport();
+  transport.setLeader(true);
+  FakeEventSource.instances.at(-1).listeners.get('ueb-stream-limit')({data: '{"cursor":0,"retryAfter":60}'});
+  transport.setVisible(false);
+  timers.runDelay(60000);
+  assert.equal(transport.state, 'paused');
+  transport.setVisible(true);
+  assert.equal(transport.state, 'active_sse');
+});
+
+test('a stream that fails to open three times in a row is replaced by polling', () => {
+  const {transport, timers} = createTransport();
+  transport.setLeader(true);
+  for (let i = 0; i < 2; i += 1) {
+    FakeEventSource.instances.at(-1).onerror();
+    assert.equal(transport.state, 'active_sse');
+    timers.runDelay(500);
+  }
+  FakeEventSource.instances.at(-1).onerror();
+  assert.equal(transport.state, 'active_poll');
+});
+
+test('a stream that opened normally does not count as a failure', () => {
+  const {transport, timers} = createTransport();
+  transport.setLeader(true);
+  for (let i = 0; i < 5; i += 1) {
+    FakeEventSource.instances.at(-1).onopen();
+    FakeEventSource.instances.at(-1).onerror();
+    timers.runDelay(500);
+  }
+  assert.equal(transport.state, 'active_sse');
+});
