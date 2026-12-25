@@ -431,6 +431,10 @@ class EventBus {
       || document.visibilityState === 'hidden';
     delete paramsObj.keepalive;
 
+    if (this.config.ctx) {
+      paramsObj.ctx = this.config.ctx;
+    }
+
     const params = new FormData();
     for (let [key, value] of Object.entries(paramsObj)) {
       params.append(key, value);

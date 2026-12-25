@@ -22,7 +22,7 @@ class Buyer
     public function request(): array
     {
         return [
-            'ip' => ClientIp::detect($this->modx),
+            'ip' => ClientIp::detect($this->modx) ?: (string) ($_SERVER['REMOTE_ADDR'] ?? ''),
             'userAgent' => $_SERVER['HTTP_USER_AGENT'] ?? '',
             'referrer' => $_SERVER['HTTP_REFERER'] ?? '',
             'id' => PayloadEncoder::visitorId($this->modx, (string) session_id()),

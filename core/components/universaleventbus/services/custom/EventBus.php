@@ -338,6 +338,7 @@ class EventBus
             'navigationTimeout' => (int) $this->modx->getOption('ueb_navigation_timeout', null, 1200),
             'openClasses' => $openClasses ? explode(',', $openClasses) : [],
             'closeClasses' => $closeClasses ? explode(',', $closeClasses) : [],
+            'ctx' => (string) $this->modx->context->get('key'),
             'pageId' => self::getPageId(),
             'startCursor' => $this->getStartCursor(),
         ];
@@ -415,8 +416,10 @@ class EventBus
     {
         // Read before plugins below run: invokeEvent() rewrites modx->event.
         $isPageRender = ($this->modx->event->name ?? '') === 'OnLoadWebDocument';
+        // На странице контекст уже верный. В остальных запросах его называет страница; кука — запасной
+        // путь: она общая для поддоменов и хранит контекст последней открытой вкладки.
         $this->ctx = $this->request->context(
-            [$_COOKIE[$this->contextCookieName] ?? '', $_REQUEST[$this->requestContextParam] ?? ''],
+            $isPageRender ? [] : [$_REQUEST[$this->requestContextParam] ?? '', $_COOKIE[$this->contextCookieName] ?? ''],
             (string) $this->modx->context->get('key')
         );
 

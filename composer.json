@@ -1,0 +1,25 @@
+{
+    "name": "shevartv/universaleventbus",
+    "description": "UniversalEventBus: события сайта для MODX 2",
+    "type": "project",
+    "require-dev": {
+        "modx/revolution": "2.8.9-pl",
+        "phpstan/phpstan": "^2.1",
+        "phpunit/phpunit": "^10 || ^11 || ^12"
+    },
+    "scripts": {
+        "test": "phpunit",
+        "analyse": "phpstan analyse --no-progress --memory-limit=2G",
+        "check": [
+            "@test",
+            "@analyse"
+        ]
+    },
+    "config": {
+        "audit": {
+            "ignore": {
+                "PKSA-xzqv-w6dn-tnz5": "modx/revolution — только справочник классов для PHPStan: не запускается и в transport-архив не входит"
+            }
+        }
+    }
+}

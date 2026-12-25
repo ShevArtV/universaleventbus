@@ -44,6 +44,14 @@ if ($status !== 0) {
     $respond(false, 'Event rejected', $status);
 }
 
+// Коннектор стартует в web: дальше событие собирается в контексте страницы — с его настройками,
+// плагинами и пользователем. Пределы выше общие: контекст называет браузер.
+$context = $policy->context(
+    [$_POST['ctx'] ?? '', $_COOKIE[$modx->getOption('ueb_context_cookie_name', null, 'ueb_context')] ?? ''],
+    (string) $modx->context->get('key')
+);
+$modx->switchContext($context);
+
 $EventBus = new EventBus($modx, $policy->properties($_POST));
 $pushed = $EventBus->handleEvent($_POST['eventName']);
 $respond($pushed, $pushed ? 'Event add' : 'Event rejected');

@@ -31,7 +31,9 @@ class RequestPolicy
         $counter = new RateLimiter($this->modx);
         $bySession = (int) $this->modx->getOption('ueb_action_limit_session', null, 300);
         $byIp = (int) $this->modx->getOption('ueb_action_limit_ip', null, 1500);
-        if (!$counter->hit('ip|' . ClientIp::detect($this->modx), $byIp)
+        // Адрес не определён — он был бы общим для всех посетителей прокси; остаётся предел на сеанс.
+        $ip = ClientIp::detect($this->modx);
+        if (($ip !== '' && !$counter->hit('ip|' . $ip, $byIp))
             || !$counter->hit('session|' . session_id(), $bySession)
         ) {
             return 429;

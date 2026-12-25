@@ -254,9 +254,10 @@ class modxBuilder
             xPDOTransport::UNIQUE_KEY => 'name',
             xPDOTransport::RELATED_OBJECTS => true,
             xPDOTransport::RELATED_OBJECT_ATTRIBUTES => array(
+                // порядок плагинов на сайте задаёт администратор: существующее событие не перезаписываем
                 'PluginEvents' => array(
                     xPDOTransport::PRESERVE_KEYS => true,
-                    xPDOTransport::UPDATE_OBJECT => $updateObject,
+                    xPDOTransport::UPDATE_OBJECT => false,
                     xPDOTransport::UNIQUE_KEY => ['pluginid', 'event'],
                 )
             )
@@ -482,6 +483,7 @@ class modxBuilder
         }
 
         $vehicle = $this->builder->createVehicle($category,$categoryAttr);
+        $vehicle->validate('php', array('source' => dirname($this->config['resolvers']) . '/validators/validator.plugin.php'));
         $this->builder->putVehicle($vehicle);
 
         //Define file resolvers

@@ -7,6 +7,7 @@
  * elements/plugins/universaleventbus.php.
  */
 
+// Порядок задаётся только при первой установке: addPluginsToCategory() существующие события не меняет.
 $events = array(
     'OnLoadWebDocument' => 9999999,
     'OnCacheUpdate' => 0,

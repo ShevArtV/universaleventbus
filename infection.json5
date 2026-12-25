@@ -1,0 +1,8 @@
+{
+    // Плагин, резолверы и сборка вне source.directories — ручные мутации на стенде.
+    "source": {"directories": ["core/components/universaleventbus/services/custom/Helpers"]},
+    "bootstrap": "./tests/bootstrap.php",
+    "timeout": 60,
+    "phpUnit": {"configDir": "."},
+    "mutators": {"@default": true}
+}

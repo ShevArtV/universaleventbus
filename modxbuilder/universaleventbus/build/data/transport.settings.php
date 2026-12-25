@@ -41,6 +41,7 @@ $definitions = array(
     'ueb_event_max_bytes' => array('262144', 'numberfield', 'ueb_limits'),
     'ueb_max_products' => array('100', 'numberfield', 'ueb_limits'),
     'ueb_trusted_proxies' => array('cloudflare', 'textfield', 'ueb_limits'),
+    'ueb_ip_header' => array('', 'textfield', 'ueb_limits'),
 );
 
 $settings = array();

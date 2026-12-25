@@ -1,0 +1,19 @@
+# composer analyse — обязателен перед сборкой.
+parameters:
+    level: 5
+    treatPhpDocTypesAsCertain: false
+    phpVersion: 70400
+    paths:
+        - core/components/universaleventbus
+        - assets/components/universaleventbus
+        - modxbuilder
+    excludePaths:
+        - core/components/universaleventbus/services/vendor
+    scanDirectories:
+        - vendor/modx/revolution/core/model/modx
+        - vendor/modx/revolution/core/xpdo
+    bootstrapFiles:
+        - tests/phpstan-bootstrap.php
+    ignoreErrors:
+        # Файл сайта: в репозитории его нет.
+        - identifier: requireOnce.fileNotFound
