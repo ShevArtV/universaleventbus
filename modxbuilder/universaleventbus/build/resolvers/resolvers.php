@@ -17,6 +17,10 @@ return [
         [
             'source' => $this->config['resolvers'].'resolver.plugin.php'
         ],
+        [
+            // последним: удаление записей, которые MODX после обновления считает чужими
+            'source' => $this->config['resolvers'].'resolver.uninstall.php'
+        ],
        /* [
             'source' => $this->config['resolvers'].'resolver.settings.php'
         ],*/

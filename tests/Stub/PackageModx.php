@@ -7,6 +7,10 @@ class xPDOTransport
     public const ACTION_INSTALL = 0;
     public const ACTION_UPGRADE = 1;
     public const ACTION_UNINSTALL = 2;
+    public const PREEXISTING_MODE = 'preexisting_mode';
+    public const PRESERVE_PREEXISTING = 0;
+    public const RESTORE_PREEXISTING = 2;
+    public $vehicles = [];
     public $xpdo;
     public $signature = 'universaleventbus-1.5.2-pl';
 
