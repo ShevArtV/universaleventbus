@@ -65,6 +65,7 @@ class ClientIpTest extends TestCase
         self::assertSame('173.245.48.5', ClientIp::resolve($server, '10.0.0.1'));
         self::assertSame('1.1.1.1', ClientIp::resolve(['REMOTE_ADDR' => '10.0.0.1'] + $server, 'cloudflare,10.0.0.1'));
         self::assertSame('2.2.2.2', ClientIp::resolve(['REMOTE_ADDR' => '10.0.0.1'] + $server, '10.0.0.1', 'HTTP_CF_CONNECTING_IP'));
+        self::assertSame('2.2.2.2', ClientIp::resolve($server, 'cloudflare', ' '));
         unset($server['HTTP_CF_CONNECTING_IP']);
         self::assertSame('1.1.1.1', ClientIp::resolve($server, 'cloudflare'));
     }
