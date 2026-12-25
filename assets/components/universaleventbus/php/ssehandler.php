@@ -155,7 +155,7 @@ ignore_user_abort(false);
 while (ob_get_level() > 0) {
     @ob_end_flush();
 }
-ob_implicit_flush(true);
+ob_implicit_flush();
 
 echo 'retry: ' . $retry . "\n\n";
 echo ': stream-open ' . time() . str_repeat(' ', 2048) . "\n\n";

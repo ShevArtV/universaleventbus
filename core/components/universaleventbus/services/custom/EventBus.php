@@ -84,7 +84,7 @@ class EventBus
      */
     public bool $dispatch = true;
     /**
-     * @var mixed $product
+     * @var array $product
      */
     public array $product = [];
     /**
@@ -319,17 +319,17 @@ class EventBus
             return;
         }
 
-        $indexJS = $this->modx->getOption('ueb_frontend_js', '', '');
+        $indexJS = $this->modx->getOption('ueb_frontend_js', null, '');
         $packageVersion = $this->getPackageVersion();
         $scriptsVersion = $packageVersion ? '?v=' . md5($packageVersion) : '';
-        $openClasses = $this->modx->getOption('ueb_open_classes', '', '');
-        $closeClasses = $this->modx->getOption('ueb_close_classes', '', '');
+        $openClasses = $this->modx->getOption('ueb_open_classes', null, '');
+        $closeClasses = $this->modx->getOption('ueb_close_classes', null, '');
         //$scriptsVersion = '?v=' . time();
 
         $this->webConfig = [
             'version' => $scriptsVersion,
-            'handlerPath' => $this->modx->getOption('ueb_sse_handler_path', '', '/assets/components/universaleventbus/php/ssehandler.php'),
-            'actionUrl' => $this->modx->getOption('ueb_action_url', '', '/assets/components/universaleventbus/php/action.php'),
+            'handlerPath' => $this->modx->getOption('ueb_sse_handler_path', null, '/assets/components/universaleventbus/php/ssehandler.php'),
+            'actionUrl' => $this->modx->getOption('ueb_action_url', null, '/assets/components/universaleventbus/php/action.php'),
             'transport' => $this->modx->getOption('ueb_transport', null, 'adaptive'),
             'transportStart' => $this->modx->getOption('ueb_transport_start', null, 'immediate') === 'lazy' ? 'lazy' : 'immediate',
             'streamIdleTimeout' => (int) $this->modx->getOption('ueb_stream_idle_timeout', null, 30000),
@@ -360,9 +360,9 @@ class EventBus
             $indexJS .= $scriptsVersion;
             $this->modx->regClientScript(
                 "<script> window.uebConfig = {$webConfig}; </script>",
-                1
+                true
             );
-            $this->modx->regClientScript('<script type="module" src="' . $indexJS . '"></script>', 1);
+            $this->modx->regClientScript('<script type="module" src="' . $indexJS . '"></script>', true);
         }
     }
 

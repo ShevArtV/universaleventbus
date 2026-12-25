@@ -58,6 +58,7 @@ class StreamSlots
         $this->token = '';
     }
 
+    /** @phpstan-impure */
     private function take(string $branch, int $limit, int $ttl): bool
     {
         $owner = hash('sha256', $branch);

@@ -1,8 +1,6 @@
 #!/usr/bin/env php
 <?php
-$mtime = microtime();
-$mtime = explode(" ", $mtime);
-$mtime = $mtime[1] + $mtime[0];
+$mtime = microtime(true);
 $tstart = $mtime;
 set_time_limit(0);
 

@@ -8,12 +8,48 @@ parameters:
         - assets/components/universaleventbus
         - modxbuilder
     excludePaths:
-        - core/components/universaleventbus/services/vendor
+        analyse:
+            # Генератор моделей xPDO: в пакет не входит, моделей пакета не пересобирает.
+            - modxbuilder/tools/xpdogenerator.class.php
+            - core/components/universaleventbus/services/vendor
+    scanFiles:
+        - tests/phpstan-stubs.php
     scanDirectories:
+        - core/components/universaleventbus/services/vendor/jaybizzle/crawler-detect/src
         - vendor/modx/revolution/core/model/modx
         - vendor/modx/revolution/core/xpdo
     bootstrapFiles:
         - tests/phpstan-bootstrap.php
     ignoreErrors:
-        # Файл сайта: в репозитории его нет.
-        - identifier: requireOnce.fileNotFound
+        # Файлы подключаются установщиком и сборщиком: переменные приходят из подключающего кода.
+        -
+            message: '#^Variable \$(transport|options|object|this) might not be defined#'
+            path: modxbuilder/universaleventbus/build
+        # Константы сборки меняет разработчик в config.inc.php.
+        -
+            identifier: if.alwaysTrue
+            path: modxbuilder
+        -
+            identifier: ternary.alwaysTrue
+            path: modxbuilder
+        # Обработчики событий получают объект шины и могут изменить dispatch.
+        -
+            identifier: if.alwaysTrue
+            path: core/components/universaleventbus/services/custom/EventBus.php
+        # Вне страницы $modx->event может не быть.
+        -
+            identifier: nullCoalesce.initializedProperty
+            path: core/components/universaleventbus/services/custom/EventBus.php
+        # Ссылка внутрь массива: анализатор теряет его тип.
+        -
+            message: '#translitArray\(\) should return array but returns string#'
+            path: core/components/universaleventbus/services/custom/EventBus.php
+        # Общий установщик зависимостей: ответ каталога приходит в XML, список пакетов задаёт сборка.
+        -
+            identifiers:
+                - varTag.variableNotFound
+                - varTag.nativeType
+                - property.notFound
+                - deadCode.unreachable
+                - function.alreadyNarrowedType
+            path: modxbuilder/universaleventbus/build/resolvers/resolver.setup.php
