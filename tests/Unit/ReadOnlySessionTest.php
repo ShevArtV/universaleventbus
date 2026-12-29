@@ -99,10 +99,12 @@ class ReadOnlySessionTest extends TestCase
 
     public function testSessionClosedByPluginIsReadAgain(): void
     {
+        ini_set('session.use_cookies', '1');
         MemorySession::start(self::ID);
         session_abort();
         $this->checkout();
         ReadOnlySession::enable();
+        self::assertSame(['1', '0'], MemorySession::$cookies, 'повторное открытие не отправляет куку с прежним id');
         self::assertSame(PHP_SESSION_NONE, session_status());
         $_SESSION = [];
         session_start();

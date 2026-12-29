@@ -6,6 +6,9 @@ class MemorySession implements SessionHandlerInterface
     /** @var array<string, string> */
     public static array $rows = [];
 
+    /** @var list<string> Отправлял ли PHP куку при каждом открытии сеанса. */
+    public static array $cookies = [];
+
     public static function start(string $id): void
     {
         session_set_save_handler(new self(), true);
@@ -15,6 +18,7 @@ class MemorySession implements SessionHandlerInterface
 
     public function open($path, $name): bool
     {
+        self::$cookies[] = (string) ini_get('session.use_cookies');
         return true;
     }
 
