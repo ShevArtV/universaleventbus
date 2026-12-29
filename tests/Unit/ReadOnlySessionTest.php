@@ -127,6 +127,35 @@ class ReadOnlySessionTest extends TestCase
         self::assertSame([self::ID => self::CART], MemorySession::$rows);
     }
 
+    /** Плагин впервые открывает сеанс при завершении запроса, когда ответ уже ушёл. */
+    public function testSessionOpenedAfterResponseSeesData(): void
+    {
+        MemorySession::start(self::ID);
+        $this->checkout();
+        ReadOnlySession::enable();
+        while (ob_get_level() > 0) {
+            ob_end_flush();
+        }
+        echo ' ';
+        flush();
+        self::assertTrue(headers_sent());
+        ob_start();
+        $errors = [];
+        set_error_handler(static function (int $level, string $message) use (&$errors): bool {
+            $errors[] = $message;
+            return true;
+        });
+        $started = session_start();
+        restore_error_handler();
+        self::assertSame([], $errors);
+        self::assertTrue($started);
+        self::assertSame(['cart' => 'full'], $_SESSION);
+        self::assertSame(self::ID, session_id());
+        $_SESSION['plugin'] = 1;
+        session_write_close();
+        self::assertSame([self::ID => self::ORDER], MemorySession::$rows);
+    }
+
     public function testHeadersAlreadySent(): void
     {
         MemorySession::start(self::ID);

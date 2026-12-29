@@ -42,6 +42,8 @@ final class ReadOnlySession implements
         if (!headers_sent()) {
             // Иначе session_start() плагина отправит куку с id, который другой запрос уже мог сменить.
             ini_set('session.use_cookies', '0');
+            // Иначе session_start() после отправки ответа откажет и очистит $_SESSION: заголовки кэша уже не отправить.
+            ini_set('session.cache_limiter', '');
             session_set_save_handler(new self((string) session_id(), $data), false);
         }
     }
