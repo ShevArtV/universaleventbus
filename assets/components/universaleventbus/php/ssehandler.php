@@ -8,6 +8,7 @@
  */
 
 use UniversalEventBus\EventBus;
+use UniversalEventBus\Helpers\ReadOnlySession;
 use UniversalEventBus\Helpers\StreamSlots;
 
 $basePath = dirname(__FILE__, 5);
@@ -23,6 +24,9 @@ $autoloadPath = $modx->getOption(
 );
 $path = $basePath . $autoloadPath;
 if (!is_file($path)) {
+    if (session_status() === PHP_SESSION_ACTIVE) {
+        session_abort();
+    }
     http_response_code(500);
     header('Content-Type: application/json; charset=utf-8');
     echo json_encode(['success' => false, 'error' => 'UniversalEventBus autoload not found']);
@@ -30,11 +34,15 @@ if (!is_file($path)) {
 }
 require_once $path;
 
+$transport = $modx->getOption('ueb_transport', null, 'adaptive');
+if ($transport !== 'legacy') {
+    // Before OnUebInit: nothing below may overwrite what cart or checkout has saved meanwhile.
+    ReadOnlySession::enable();
+}
 $eventBus = new EventBus($modx, ['onReading' => true]);
 $eventStore = $eventBus->eventstore;
 $branch = $eventBus->branch;
 $mode = isset($_GET['mode']) && is_string($_GET['mode']) ? $_GET['mode'] : 'stream';
-$transport = $modx->getOption('ueb_transport', null, 'adaptive');
 header('X-Content-Type-Options: nosniff');
 
 if ($transport === 'legacy') {
@@ -73,12 +81,6 @@ if ($transport === 'legacy') {
 $isLegacyClient = $mode === 'legacy';
 if ($isLegacyClient) {
     $mode = 'stream';
-}
-
-// The stream must never block cart, checkout or another AJAX request that uses
-// the same MODX/PHP session.
-if (session_status() === PHP_SESSION_ACTIVE) {
-    session_write_close();
 }
 
 $cursor = isset($_GET['cursor']) ? (int) $_GET['cursor'] : 0;
