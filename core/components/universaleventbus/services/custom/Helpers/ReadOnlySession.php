@@ -30,6 +30,7 @@ final class ReadOnlySession implements
     {
         // Плагин уже закрыл сеанс: снимок берётся из хранилища.
         if (session_status() === PHP_SESSION_NONE && session_id() !== '' && !headers_sent()) {
+            ini_set('session.use_cookies', '0');
             session_start();
         }
         $data = '';
@@ -39,6 +40,8 @@ final class ReadOnlySession implements
         }
         // После отправки заголовков PHP не даёт ни сменить обработчик, ни открыть сеанс снова.
         if (!headers_sent()) {
+            // Иначе session_start() плагина отправит куку с id, который другой запрос уже мог сменить.
+            ini_set('session.use_cookies', '0');
             session_set_save_handler(new self((string) session_id(), $data), false);
         }
     }

@@ -73,6 +73,18 @@ class ReadOnlySessionTest extends TestCase
         self::assertSame([self::ID => self::CART], MemorySession::$rows);
     }
 
+    /** Другой запрос мог сменить id: кука с прежним вернула бы посетителя в старый сеанс. */
+    public function testReopenedSessionSendsNoCookie(): void
+    {
+        ini_set('session.use_cookies', '1');
+        MemorySession::start(self::ID);
+        ReadOnlySession::enable();
+        session_start();
+        self::assertSame(self::ID, session_id());
+        self::assertSame('0', ini_get('session.use_cookies'));
+        session_write_close();
+    }
+
     public function testStrictModeKeepsId(): void
     {
         MemorySession::$rows = [];
