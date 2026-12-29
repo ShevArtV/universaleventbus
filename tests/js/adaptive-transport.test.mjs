@@ -91,7 +91,7 @@ function createTransport(overrides = {}) {
     EventSource: FakeEventSource,
     document: {hidden: false},
     location: {origin: 'https://example.test'},
-    storage: createStorage(),
+    storage: overrides.storage || createStorage(),
     setTimeout: timers.setTimeout.bind(timers),
     clearTimeout: timers.clearTimeout.bind(timers),
     random: overrides.random || (() => 0.5),
@@ -513,4 +513,38 @@ test('a stream that opened normally does not count as a failure', () => {
     timers.runDelay(500);
   }
   assert.equal(transport.state, 'active_sse');
+});
+
+test('page left before its first answer: the next page of the tab reads the event', () => {
+  for (const start of [0, 5]) {
+    const storage = createStorage();
+    createTransport({storage, config: {startCursor: start}});
+    const {transport} = createTransport({storage, config: {startCursor: start + 1}});
+    assert.equal(transport.cursor, start);
+  }
+});
+
+test('new tab starts at the position of its page and skips older events', () => {
+  const {transport} = createTransport({config: {startCursor: 9}});
+  assert.equal(transport.cursor, 9);
+});
+
+test('next page resumes from the tab cursor, not past its own start', () => {
+  const read = (stored, start) => {
+    const storage = createStorage();
+    storage.setItem('ueb_cursor_v2', String(stored));
+    return createTransport({storage, config: start === undefined ? {} : {startCursor: start}}).transport.cursor;
+  };
+  assert.equal(read(7, 9), 7);
+  assert.equal(read(9, 7), 7);
+  assert.equal(read(9, 0), 9);
+  assert.equal(read(9), 9);
+});
+
+test('storage is unavailable: the page starts at its position', () => {
+  const fail = () => { throw new Error('denied'); };
+  const {transport} = createTransport({storage: {getItem: fail, setItem: fail}, config: {startCursor: 4}});
+  assert.equal(transport.cursor, 4);
+  transport.resumeStoredCursor();
+  assert.equal(transport.cursor, 4);
 });

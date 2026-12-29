@@ -386,6 +386,10 @@ export default class AdaptiveTransport {
     const value = this.toPositiveInt(cursor, this.cursor);
     if (value <= this.cursor) return;
     this.cursor = value;
+    this.storeCursor(value);
+  }
+
+  storeCursor(value) {
     try {
       this.storage.setItem(this.config.cursorStorageKey, String(value));
     } catch {
@@ -407,13 +411,19 @@ export default class AdaptiveTransport {
    * at the start of the stream: older events belong to other tabs. A tab keeps
    * its cursor across its pages, but not past the start of the new page: the
    * previous page may still read the stream while the next one renders and
-   * take the new page's render events.
+   * take the new page's render events. The start (0 as well) is stored at once:
+   * the visitor may leave the page before its first answer, and the next page
+   * would start after the events of this one.
    */
   readCursor() {
     const stored = this.readStoredCursor();
-    const start = this.toPositiveInt(this.config.startCursor, 0);
-    if (!start) return stored;
-    return stored ? Math.min(stored, start) : start;
+    const start = this.toPositiveInt(this.config.startCursor, null);
+    if (start === null) return stored ?? 0;
+    if (stored === null) {
+      this.storeCursor(start);
+      return start;
+    }
+    return start ? Math.min(stored, start) : stored;
   }
 
   /**
@@ -423,11 +433,12 @@ export default class AdaptiveTransport {
     this.setCursor(this.readStoredCursor());
   }
 
+  /** null: the tab has no cursor yet. */
   readStoredCursor() {
     try {
-      return this.toPositiveInt(this.storage.getItem(this.config.cursorStorageKey), 0);
+      return this.toPositiveInt(this.storage.getItem(this.config.cursorStorageKey), null);
     } catch {
-      return 0;
+      return null;
     }
   }
 
