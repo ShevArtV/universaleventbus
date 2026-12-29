@@ -182,10 +182,7 @@ class EventBus
         // miniShop2 or msOptionsPrice initialization.
         $onReading = !empty($this->properties['onReading']);
         if ($onReading) {
-            $this->modx->invokeEvent('OnUebInit', [
-                'branch' => $this->branch,
-                'EventBus' => &$this
-            ]);
+            $this->notifyInit();
             return;
         }
 
@@ -194,10 +191,21 @@ class EventBus
         $this->msop = $this->setMsOptionPrice();
         $this->miniShop2 = $this->modx->getService('miniShop2');
 
+        $this->notifyInit();
+    }
+
+    /**
+     * invokeEvent() подменяет modx->event событием OnUebInit. Плагину, который создал шину, нужно своё:
+     * по нему он решает, подключать ли скрипт страницы и запоминать ли заказ.
+     */
+    private function notifyInit(): void
+    {
+        $event = $this->modx->event;
         $this->modx->invokeEvent('OnUebInit', [
             'branch' => $this->branch,
             'EventBus' => &$this
         ]);
+        $this->modx->event = $event;
     }
 
     /**

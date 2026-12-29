@@ -1,5 +1,10 @@
 <?php
 
+class xPDO
+{
+    public const OPT_CACHE_KEY = 'cache_key';
+}
+
 /** Настройки, чанки и запросы без базы. */
 class modX
 {
